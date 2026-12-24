@@ -1835,25 +1835,49 @@ document.querySelector('#editView .headRow').after(note);
   });
   box.append(name,save,read);ver.parentNode.insertBefore(box,ver);
 });
-ver.textContent='V11';
+ver.textContent='V12';
 var sub=document.querySelector('#editView .sub');if(sub)sub.textContent='照片只在本機辨識。稿件只有按卡夾的「存」時才會傳到 Firebase。';
 var lib;
 function loadLib(){return lib||(lib=new Promise(function(ok,no){var s=el('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';s.onload=ok;s.onerror=function(){lib=null;s.remove();no(new Error('無法下載辨識元件，請檢查網路'))};document.head.appendChild(s)}));}
-function prep(file){return new Promise(function(ok,no){var im=new Image(),u=URL.createObjectURL(file);im.onload=function(){var k=Math.min(1,2200/Math.max(im.width,im.height)),c=el('canvas');c.width=im.width*k;c.height=im.height*k;var x=c.getContext('2d');x.filter='grayscale(1) contrast(1.2)';x.drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);ok(c)};im.onerror=function(){no(new Error('照片格式無法讀取（請用 JPG 或 PNG）'))};im.src=u});}
-function tidy(t){var cj='[\\u3000-\\u303f\\u3400-\\u9fff\\uff00-\\uffef]';t=t.replace(new RegExp('('+cj+')[ \\t]+(?='+cj+')','g'),'$1');return t.split(/\n\s*\n/).map(function(p){return p.trim().replace(/([^。！？!?：:】」])\n(?!【)/g,function(_,c){return /[A-Za-z0-9,]/.test(c)?c+' ':c})}).join('\n');}
+function prep(file){return new Promise(function(ok,no){var im=new Image(),u=URL.createObjectURL(file);im.onload=function(){
+  var k=Math.min(2,2400/Math.max(im.width,im.height)),W=Math.round(im.width*k),H=Math.round(im.height*k),c=el('canvas');c.width=W;c.height=H;var x=c.getContext('2d');x.drawImage(im,0,0,W,H);URL.revokeObjectURL(u);
+  var d=x.getImageData(0,0,W,H),p=d.data,g=new Uint8Array(W*H),sum=0,i,X,Y;
+  for(i=0;i<g.length;i++){g[i]=p[i*4]*.3+p[i*4+1]*.59+p[i*4+2]*.11;sum+=g[i]}
+  if(sum/g.length<110)for(i=0;i<g.length;i++)g[i]=255-g[i];
+  function paint(f){for(var j=0;j<g.length;j++){p[j*4]=p[j*4+1]=p[j*4+2]=f(j);p[j*4+3]=255}x.putImageData(d,0,0);return c.toDataURL('image/png')}
+  var gray=paint(function(j){return g[j]});
+  var S=new Float64Array((W+1)*(H+1));for(Y=0;Y<H;Y++){var row=0;for(X=0;X<W;X++){row+=g[Y*W+X];S[(Y+1)*(W+1)+X+1]=S[Y*(W+1)+X+1]+row}}
+  var R=Math.max(20,Math.round(W/60));
+  var bw=paint(function(j){var X=j%W,Y=(j-X)/W,a=Math.max(0,X-R),b=Math.min(W,X+R+1),t=Math.max(0,Y-R),e=Math.min(H,Y+R+1);
+    var mean=(S[e*(W+1)+b]-S[t*(W+1)+b]-S[e*(W+1)+a]+S[t*(W+1)+a])/((b-a)*(e-t));return g[j]<mean*.87?0:255});
+  ok([gray,bw]);
+};im.onerror=function(){no(new Error('照片格式無法讀取（請用 JPG 或 PNG）'))};im.src=u});}
+async function once(w,img){
+  var d=(await w.recognize(img,{rotateAuto:true},{text:true,blocks:true})).data, lines=[];
+  (d.blocks||[]).forEach(function(b){b.paragraphs.forEach(function(q){var t=q.lines.filter(function(l){return l.confidence>35}).map(function(l){return l.text.trim()});if(t.length)lines.push(t.join('\n'))})});
+  return {text:d.blocks?lines.join('\n\n'):d.text,conf:d.confidence};
+}
+async function read(zh,en,file){
+  var imgs=await prep(file), best=await once(zh,imgs[0]), img=imgs[0];
+  if(best.conf<85){var b=await once(zh,imgs[1]);if(b.conf>best.conf){best=b;img=imgs[1]}}
+  var cj=(best.text.match(/[\u3400-\u9fff]/g)||[]).length, la=(best.text.match(/[A-Za-z]/g)||[]).length;
+  if(la>cj*4){var e=await once(en,img);if(e.conf>=best.conf-5)best=e}
+  return best;
+}
+function tidy(t){var cj='[\\u3000-\\u303f\\u3400-\\u9fff\\uff00-\\uffef]';t=t.replace(new RegExp('('+cj+')[ \\t]+(?='+cj+')','g'),'$1');t=t.replace(/([\u3400-\u9fff])[ \t]*([,!?:;])[ \t]*/g,function(_,a,m){return a+{',':'，','!':'！','?':'？',':':'：',';':'；'}[m]});return t.split(/\n\s*\n/).map(function(p){return p.trim().replace(/([^。！？!?：:】」])\n(?!【)/g,function(_,c){return /[A-Za-z0-9,.;!?]/.test(c)?c+' ':c})}).join('\n');}
 function photos(){
   var f=el('input');f.type='file';f.accept='image/*';f.multiple=true;
   f.onchange=async function(){
     var files=Array.from(f.files).sort(function(a,b){return a.name.localeCompare(b.name,undefined,{numeric:true})});if(!files.length)return;
-    var m=modal('照片轉文字'), msg=m.add(el('div','下載辨識元件中，第一次較久…','hint')), stop=false, w;
+    var m=modal('照片轉文字'), en, msg=m.add(el('div','下載辨識元件中，第一次較久…','hint')), stop=false, w;
     m.btn('取消',function(){stop=true;m.close()});
     try{await loadLib();var n=0,out=[];
-      w=await Tesseract.createWorker(['chi_tra','eng'],1,{logger:function(p){if(p.status==='recognizing text')msg.textContent='辨識第 '+n+'/'+files.length+' 張：'+Math.round(p.progress*100)+'%'}});
-      for(var file of files){if(stop)break;n++;out.push(tidy((await w.recognize(await prep(file))).data.text))}
+      w=await Tesseract.createWorker(['chi_tra','eng'],1);en=await Tesseract.createWorker('eng',1);var low=[];
+      for(var file of files){if(stop)break;n++;msg.textContent='辨識第 '+n+'/'+files.length+' 張（自動判斷中英文）…';var r=await read(w,en,file);if(r.conf<60)low.push(n);out.push(tidy(r.text))}
       if(!stop){var h=out.join('\n').split('\n').map(function(l){var d=el('div',l);if(!l)d.appendChild(el('br'));return d.outerHTML}).join('');
-        ed.innerHTML=(hasText()?ed.innerHTML:'')+h;changed();m.close();say('已加入 '+files.length+' 張照片的文字，請校對人名與數字')}
+        ed.innerHTML=(hasText()?ed.innerHTML:'')+h;changed();m.close();say(low.length?'第 '+low.join('、')+' 張很不清楚，建議重拍':'已加入 '+files.length+' 張照片的文字，請校對人名與數字')}
     }catch(e){msg.textContent='辨識失敗：'+(e.message||e)}
-    if(w)w.terminate();
+    if(w)w.terminate();if(en)en.terminate();
   };
   f.click();
 }
