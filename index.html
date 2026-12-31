@@ -319,6 +319,21 @@ html[lang="en"] .stat-lbl { font-size:9.5px; line-height:1.35; }
   .undo{left:auto;right:24px;bottom:24px;width:440px;border:1px solid #BFDFCB;border-radius:14px;min-height:0;padding:14px 16px;box-shadow:0 8px 24px rgba(0,0,0,.15);}
 }
 
+/* 編輯（打密碼才有） */
+.ed-in{border:none;background:transparent;color:rgba(255,255,255,0.75);font:inherit;font-size:11.5px;padding:6px 4px;cursor:pointer;}
+.ed-in.on{color:#FDE68A;font-weight:700;}
+.ed-b{border:1px solid var(--rule);background:#fff;color:var(--ink);font:inherit;font-size:13px;font-weight:700;border-radius:9px;padding:8px 12px;margin-top:8px;cursor:pointer;}
+.ed-tel{display:block;font-size:13px;margin-top:6px;color:var(--accent);font-weight:700;text-decoration:none;}
+#ed-bg{position:fixed;inset:0;background:rgba(10,14,20,.6);z-index:120;display:none;align-items:flex-end;justify-content:center;}
+#ed-bg.show{display:flex;}
+#ed-box{background:#fff;color:#1b1b1b;width:100%;max-width:460px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:20px;box-sizing:border-box;}
+@media (min-width:600px){#ed-bg{align-items:center;}#ed-box{border-radius:18px;}}
+#ed-box h3{margin:0 0 4px;font-size:18px;}#ed-box .sub{font-size:13px;color:#666;white-space:pre-line;margin-bottom:12px;}
+#ed-box label{display:block;font-size:13px;font-weight:700;margin:12px 0 4px;}
+#ed-box input:not([type=file]),#ed-box textarea{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 12px;border:1.5px solid #cfd6dc;border-radius:10px;}
+#ed-box .pic{display:flex;gap:14px;align-items:center;}#ed-box .pic div{width:96px;height:96px;border-radius:12px;background:#eef1f3;display:flex;align-items:center;justify-content:center;font-size:34px;overflow:hidden;flex:none;}#ed-box .pic img{width:100%;height:100%;object-fit:cover;}
+#ed-box .bt{font:inherit;font-weight:700;border:1.5px solid #cfd6dc;background:#fff;border-radius:10px;padding:10px 14px;cursor:pointer;}#ed-box .go{background:#1B4F8A;border-color:#1B4F8A;color:#fff;}#ed-box .rm{border:none;color:#B3261E;font-size:13px;padding:8px 0;background:none;}
+#ed-box .row{display:flex;gap:10px;justify-content:flex-end;margin-top:16px;}#ed-msg{color:#B3261E;font-size:13px;min-height:18px;margin-top:8px;}
 /* 版面切換 */
 .sw-col{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0;}
 .mode-switch{display:flex;background:rgba(255,255,255,0.14);border-radius:999px;padding:2px;}
@@ -377,11 +392,11 @@ body.dkm .dk-main{background:#2B4A75;color:#fff;}
 
 <div class="header">
   <div class="top-row">
-    <div class="header-tag">TAITRA · Event Lookup · V25</div>
+    <div class="header-tag">TAITRA · Event Lookup · V26</div>
     <div class="sw-col"><div class="mode-switch" role="group" aria-label="版面">
       <button type="button" class="mode-btn" data-mode="normal" onclick="setMode('normal')">一般</button>
       <button type="button" class="mode-btn" data-mode="dash" onclick="setMode('dash')">總控點名</button>
-    </div></div>
+    </div><button type="button" class="ed-in" id="ed-in" onclick="edToggle()">🔒 編輯</button></div>
   </div>
   <div class="header-title" id="event-title">座位查詢系統</div>
   <div class="conn-row">
@@ -404,6 +419,8 @@ body.dkm .dk-main{background:#2B4A75;color:#fff;}
   <div class="pv-sub" id="pv-sub"></div>
   <div style="color:rgba(255,255,255,0.5);font-size:12px;" data-i18n="pv_close">點任意處關閉</div>
 </div>
+
+<div id="ed-bg" role="dialog" aria-modal="true"><div id="ed-box"></div></div>
 
 <div class="wrap">
 <div class="sum" id="stats-bar" style="display:none">
@@ -600,6 +617,92 @@ function applyEventTitle() {
 }
 
 applyEventTitle();
+
+/* ═══ V26：打密碼才能編輯照片、聯絡人、電話、備註 ═══
+   只寫到這個資料庫的 _edit，電話和備註沒登入的人讀不到；沒登入的人不會載入這段要用的元件 */
+let ED = null, INFO = {}, _edInfoFor = "";
+const ED_MAIL = "edit@seat-checkin.app";
+async function edLoad() {
+    if (ED) return ED;
+    const A = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js"), D = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js");
+    const app = initializeApp({ apiKey: "AIzaSyAjiqZOznVjj6kQvbqpH_C48lvVskDlmPs", authDomain: "seat-checkin.firebaseapp.com", databaseURL: CK_URL, projectId: "seat-checkin" }, "ed");
+    const auth = A.getAuth(app);
+    await auth.authStateReady();
+    return ED = { A, D, auth, db: D.getDatabase(app) };
+}
+const edOn = () => !!(ED && ED.auth.currentUser);
+function edPaint() {
+    const b = document.getElementById("ed-in");
+    b.textContent = edOn() ? "✏️ 編輯中・登出" : "🔒 編輯";
+    b.classList.toggle("on", edOn());
+    if (edOn() && PROJECT_ID && _edInfoFor !== PROJECT_ID) {
+        _edInfoFor = PROJECT_ID;
+        ED.D.onValue(ED.D.ref(ED.db, "_edit/info/" + PROJECT_ID), s => { INFO = s.val() || {}; if (loaded) refreshMain(); }, () => {});
+    }
+    if (loaded) refreshMain();
+}
+function edBtn(code) {
+    if (!edOn() || !nameOf(code)) return "";
+    const f = INFO[code] || {}, tel = String(f.t || "").replace(/[^0-9+#,]/g, "");
+    return (f.t ? `<a class="ed-tel" href="tel:${_esc(tel)}">📞 ${_esc((f.c ? f.c + " " : "") + f.t)}</a>` : "") + `<div><button type="button" class="ed-b" onclick="edOpen(${_esc(JSON.stringify(code))})">✏️ 編輯</button></div>`;
+}
+const edClose = () => { document.getElementById("ed-bg").classList.remove("show"); document.getElementById("ed-box").innerHTML = ""; };
+window.edClose = edClose;
+window.edToggle = async function() {
+    if (edOn()) { if (!confirm("要登出編輯嗎？")) return; await ED.A.signOut(ED.auth); try { localStorage.removeItem("lookup_ed"); } catch (e) {} INFO = {}; _edInfoFor = ""; location.reload(); return; }
+    document.getElementById("ed-box").innerHTML = `<h3>🔒 編輯照片和聯絡方式</h3><div class="sub">查座位、報到不用密碼</div><label for="ed-pw">編輯密碼</label><input id="ed-pw" type="password" autocomplete="off"><div id="ed-msg" role="alert"></div><div class="row"><button type="button" class="bt" onclick="edClose()">取消</button><button type="button" class="bt go" id="ed-go">進入</button></div>`;
+    document.getElementById("ed-bg").classList.add("show");
+    const pw = document.getElementById("ed-pw"), go = document.getElementById("ed-go"), msg = document.getElementById("ed-msg");
+    pw.focus();
+    pw.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) go.click(); };
+    go.onclick = async () => {
+        if (!pw.value) return pw.focus();
+        go.disabled = true; msg.textContent = "";
+        try { const E = await edLoad(); await E.A.signInWithEmailAndPassword(E.auth, ED_MAIL, pw.value); try { localStorage.setItem("lookup_ed", "1"); } catch (e) {} edClose(); edPaint(); }
+        catch (e) { const c = e && e.code || ""; msg.textContent = /network|fetch|import/i.test(c + (e && e.message || "")) ? "連不上網路，請再試一次" : /too-many/.test(c) ? "試太多次了，請等幾分鐘再試" : "密碼不對"; go.disabled = false; pw.select(); }
+    };
+};
+const edNorm = s => String(s || "").toLowerCase().replace(/[\s　·,、．.·・_\-]/g, "");
+function edGuess(txt) {   // 沒有紀錄時，先猜姓名：最後一段去掉職稱
+    const L = String(txt || "").split(/\n/).map(x => x.trim()).filter(Boolean), w = (L[L.length - 1] || "").split(/[\s　]+/).filter(Boolean);
+    const m = w.map(x => (x.match(/^([一-鿿]{2,4}?)(?=(副?(署長|董事長|總經理|秘書長|理事長|處長|局長|部長|主任|院長|會長|組長|所長|司長|市長|代表|大使|經理|執行長|顧問|教授|總裁|委員|議員|主席|館長|專員|次長|總監))|$)/) || [])[1]).filter(Boolean);
+    return m[0] || (w.length ? (/[一-鿿]/.test(w[0]) ? w[0] : w.join(" ")) : "");
+}
+window.edOpen = function(code) {
+    const txt = nameOf(code), f = INFO[code] || {}, v = findVip(txt);
+    let photo = null, rm = false;
+    const box = document.getElementById("ed-box");
+    box.innerHTML = `<h3>✏️ 編輯</h3><div class="sub">${_esc(txt)}</div>
+      <div class="pic"><div id="ed-pic">${v && v.photo ? `<img src="${v.photo}" alt="">` : "👤"}</div><span><button type="button" class="bt" id="ed-pick">${v && v.photo ? "更換照片" : "選擇照片"}</button><br><button type="button" class="rm" id="ed-rm"${v && v.photo ? "" : " hidden"}>照片錯了，拿掉</button></span><input type="file" id="ed-file" accept="image/*" hidden></div>
+      <label for="ed-n">姓名（要跟上面座位的名字一樣）</label><input id="ed-n" autocomplete="off">
+      <label for="ed-c">聯絡人（秘書、隨扈，可不填）</label><input id="ed-c" autocomplete="off">
+      <label for="ed-t">電話</label><input id="ed-t" type="tel" autocomplete="off">
+      <label for="ed-m">備註</label><textarea id="ed-m" rows="2"></textarea>
+      <div class="sub" style="margin:8px 0 0">電話和備註，只有登入編輯的人看得到</div><div id="ed-msg" role="alert"></div>
+      <div class="row"><button type="button" class="bt" onclick="edClose()">取消</button><button type="button" class="bt go" id="ed-go">儲存</button></div>`;
+    const q = i => document.getElementById(i);
+    q("ed-n").value = f.n || edGuess(txt); q("ed-c").value = f.c || ""; q("ed-t").value = f.t || ""; q("ed-m").value = f.m || "";
+    q("ed-bg").classList.add("show");
+    q("ed-pick").onclick = () => q("ed-file").click();
+    q("ed-file").onchange = e => { const file = e.target.files[0]; if (!file) return; const u = URL.createObjectURL(file), im = new Image;
+        im.onload = () => { const z = 480, c = document.createElement("canvas"); c.width = c.height = z; const k = Math.max(z / im.width, z / im.height), w = im.width * k, h = im.height * k; c.getContext("2d").drawImage(im, (z - w) / 2, (z - h) / 2, w, h); photo = c.toDataURL("image/jpeg", .85); rm = false; q("ed-pic").innerHTML = `<img src="${photo}" alt="">`; URL.revokeObjectURL(u); };
+        im.onerror = () => q("ed-msg").textContent = "這張照片打不開，請換 JPG 或 PNG"; im.src = u; };
+    q("ed-rm").onclick = () => { photo = null; rm = true; q("ed-pic").textContent = "👤"; q("ed-rm").hidden = true; };
+    q("ed-go").onclick = async () => {
+        const n = q("ed-n").value.trim(), msg = q("ed-msg");
+        if (edNorm(n).length < 2) return msg.textContent = "請填姓名";
+        if (!edNorm(txt).includes(edNorm(n))) return msg.textContent = "姓名跟座位上的不一樣，照片會對不到人。要改姓名請到後台改";
+        q("ed-go").disabled = true; msg.textContent = "儲存中…";
+        const d = { n, c: q("ed-c").value.trim(), t: q("ed-t").value.trim(), m: q("ed-m").value.trim() }, id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7), up = {};
+        up["_edit/in/" + id] = { ...d, seat: txt, ...(photo ? { photo } : {}), ...(rm ? { rm: true } : {}), at: Date.now() };
+        const same = [...Object.entries(DATA), ...Object.entries(STAND)].filter(x => x[1] === txt).map(x => x[0]);
+        same.forEach(k => { up["_edit/info/" + PROJECT_ID + "/" + k] = d; if (photo) up[PROJECT_ID + "/public2026/face/" + k] = "e" + id; else if (rm) up[PROJECT_ID + "/public2026/face/" + k] = null; });
+        if (photo) up[PROJECT_ID + "/public2026/pic/e" + id] = photo;
+        try { await Promise.race([ED.D.update(ED.D.ref(ED.db), up), new Promise((a, b) => setTimeout(() => b(Error("timeout")), 15e3))]); same.forEach(k => INFO[k] = d); edClose(); refreshMain(); }
+        catch (e) { msg.textContent = /permission/i.test(e && (e.code || e.message) || "") ? "沒有權限，請確認資料庫規則已經更新" : "沒有存成功，請檢查網路再按一次"; q("ed-go").disabled = false; }
+    };
+};
+try { if (localStorage.getItem("lookup_ed")) edLoad().then(edPaint).catch(() => {}); } catch (e) {}
 
 let STAND = {};
 
@@ -798,6 +901,7 @@ function startEvent(ev, name, at) {
     EVENT_NAME = name || PROJECT_ID.replace(/^EVENT_/, "").replace(/_/g, " ");
     if (at) MADE = at;
     applyEventTitle();
+    if (edOn()) edPaint();
     listenCheckins();
 }
 
@@ -955,7 +1059,7 @@ window.doSearch = function() {
         html += `<div class="result-card ${CHECKINS[code] ? "is-checked" : ""} ${av ? "has-avatar" : ""} ${p.stand ? "is-stand" : ""}">\n      <div class="seat-badge badge-${p.color}">\n        <div class="badge-zone">${p.badgeTop}</div>\n        <div class="badge-seat">${p.badgeBot}</div>\n      </div>${av}\n      <div class="card-info">\n        <div class="card-name">${hn}</div>${(() => {
             const al = srchLines(code, name, terms);
             return al.length ? `<div class="card-alt">${al.map(l => escH(l).replace(re, "<mark>$1</mark>")).join("\n")}</div>` : "";
-        })()}\n        <div class="card-seat${p.stand ? " stand" : ""}">${p.seatLine}</div>\n        ${p.sub ? `<div class="card-zone">${escH(p.sub)}</div>` : ""}${noOf(code) ? `<span class="card-no">報到號碼 ${escH(noOf(code))}</span>` : ""}\n      </div>\n      <button class="checkin-btn ${CHECKINS[code] ? "done" : ""}"\n        onclick="toggleCheckin('${code}',${!CHECKINS[code]})">\n        ${CHECKINS[code] ? t("btn_checked") : t("btn_checkin")}\n      </button>\n    </div>`;
+        })()}\n        <div class="card-seat${p.stand ? " stand" : ""}">${p.seatLine}</div>\n        ${p.sub ? `<div class="card-zone">${escH(p.sub)}</div>` : ""}${noOf(code) ? `<span class="card-no">報到號碼 ${escH(noOf(code))}</span>` : ""}${edBtn(code)}\n      </div>\n      <button class="checkin-btn ${CHECKINS[code] ? "done" : ""}"\n        onclick="toggleCheckin('${code}',${!CHECKINS[code]})">\n        ${CHECKINS[code] ? t("btn_checked") : t("btn_checkin")}\n      </button>\n    </div>`;
     });
     html += "</div>";
     main.innerHTML = html;
@@ -988,7 +1092,7 @@ function bigCard(code, name) {
         name: name
     });
     const ph = v && v.photo ? `<img src="${v.photo}" alt="" onclick="showPhotoView(${i})">` : "👤";
-    return `<div class="result-count">${t("res_count", 1)}</div><div class="big">\n    <div class="big-seat${p.stand ? " stand" : ""}">${top}</div>\n    <div class="big-body"><div class="big-ph">${ph}</div><div style="min-width:0"><div class="big-nm">${escH(nm)}</div>${org ? `<div class="big-org">${escH(org)}</div>` : ""}${tags ? `<div class="big-tags">${tags}</div>` : ""}</div></div>\n    ${name ? `<button class="big-btn${done ? " done" : ""}" onclick="toggleCheckin('${code}',${!done})">${done ? "✓ 已報到 " + (done.time || "") + "（再按取消）" : "報到"}</button>` : ""}\n  </div>`;
+    return `<div class="result-count">${t("res_count", 1)}</div><div class="big">\n    <div class="big-seat${p.stand ? " stand" : ""}">${top}</div>\n    <div class="big-body"><div class="big-ph">${ph}</div><div style="min-width:0"><div class="big-nm">${escH(nm)}</div>${org ? `<div class="big-org">${escH(org)}</div>` : ""}${tags ? `<div class="big-tags">${tags}</div>` : ""}${edBtn(code)}</div></div>\n    ${name ? `<button class="big-btn${done ? " done" : ""}" onclick="toggleCheckin('${code}',${!done})">${done ? "✓ 已報到 " + (done.time || "") + "（再按取消）" : "報到"}</button>` : ""}\n  </div>`;
 }
 
 let _undoCode = null, _undoTm = null;
@@ -1348,7 +1452,7 @@ function renderScanResults(text) {
         const p = parseSeatCode(code);
         const hn = [ ...name ].map(ch => _cjk(ch) && text.includes(ch) ? `<mark>${ch}</mark>` : ch).join("");
         const tag = score >= 4 ? `<span class="match-tag high">${t("tag_high")}</span>` : score >= 2 ? `<span class="match-tag mid">${t("tag_mid")}</span>` : `<span class="match-tag low">${t("tag_low")}</span>`;
-        html += `<div class="result-card ${CHECKINS[code] ? "is-checked" : ""}">\n      <div class="seat-badge badge-${p.color}">\n        <div class="badge-zone">${p.badgeTop}</div>\n        <div class="badge-seat">${p.badgeBot}</div>\n      </div>\n      <div class="card-info">\n        <div class="card-name">${hn}${tag}</div>\n        <div class="card-seat${p.stand ? " stand" : ""}">${p.seatLine}</div>\n        ${p.sub ? `<div class="card-zone">${escH(p.sub)}</div>` : ""}${noOf(code) ? `<span class="card-no">報到號碼 ${escH(noOf(code))}</span>` : ""}\n      </div>\n      <button class="checkin-btn ${CHECKINS[code] ? "done" : ""}"\n        onclick="toggleCheckin('${code}',${!CHECKINS[code]})">\n        ${CHECKINS[code] ? t("btn_checked") : t("btn_checkin")}\n      </button>\n    </div>`;
+        html += `<div class="result-card ${CHECKINS[code] ? "is-checked" : ""}">\n      <div class="seat-badge badge-${p.color}">\n        <div class="badge-zone">${p.badgeTop}</div>\n        <div class="badge-seat">${p.badgeBot}</div>\n      </div>\n      <div class="card-info">\n        <div class="card-name">${hn}${tag}</div>\n        <div class="card-seat${p.stand ? " stand" : ""}">${p.seatLine}</div>\n        ${p.sub ? `<div class="card-zone">${escH(p.sub)}</div>` : ""}${noOf(code) ? `<span class="card-no">報到號碼 ${escH(noOf(code))}</span>` : ""}${edBtn(code)}\n      </div>\n      <button class="checkin-btn ${CHECKINS[code] ? "done" : ""}"\n        onclick="toggleCheckin('${code}',${!CHECKINS[code]})">\n        ${CHECKINS[code] ? t("btn_checked") : t("btn_checkin")}\n      </button>\n    </div>`;
     });
     html += "</div>";
     main.innerHTML = html;
@@ -1738,7 +1842,7 @@ function renderCeremonyList() {
         });
         const photo = v && v.photo ? `<img src="${v.photo}" alt="" onclick="showPhotoView(${i})">` : `<div class="cer-ph">👤</div>`;
         const stamp = done ? `<div class="cer-stamp"><div class="tick">✓</div><div class="txt">${t("cer_arrived")}</div>${time ? `<div class="tm">${_esc(time)}</div>` : ""}</div>` : "";
-        html += `<div class="cer-card ${done ? "done" : ""}" id="cer-card-${_esc(code)}">\n      <div class="cer-photo">${photo}${stamp}</div>\n      <div class="cer-body">\n        <div class="cer-nm">${_esc(name)}</div>\n        <div class="cer-code">${_esc(code)}</div>\n        <div class="cer-btns">\n          <button class="cer-in ${done ? "done" : ""}" onclick="toggleCheckin('${code}',${!done})">\n            ${done ? t("btn_checked") : t("btn_checkin")}\n          </button>\n        </div>\n      </div>\n    </div>`;
+        html += `<div class="cer-card ${done ? "done" : ""}" id="cer-card-${_esc(code)}">\n      <div class="cer-photo">${photo}${stamp}</div>\n      <div class="cer-body">\n        <div class="cer-nm">${_esc(name)}</div>\n        <div class="cer-code">${_esc(code)}</div>\n        <div class="cer-btns">\n          <button class="cer-in ${done ? "done" : ""}" onclick="toggleCheckin('${code}',${!done})">\n            ${done ? t("btn_checked") : t("btn_checkin")}\n          </button>\n        </div>${edBtn(code)}\n      </div>\n    </div>`;
     });
     main.innerHTML = html + "</div>";
     initCerDrag();
@@ -1888,7 +1992,7 @@ function vmDetail() {
     const photo = v && v.photo ? `<img src="${v.photo}" alt="" onclick="showPhotoView(${i})">` : `<div class="cer-ph">👤</div>`;
     const lv = tagLv(code);
     const chips = [ "ceremony", "photo", "call" ].filter(k => TAG_LV[k] <= lv).map(k => `<span class="vm-tag t-${k}">${t("vm_tag_" + k)}</span>`).join("");
-    return `<div class="vm-card" id="vm-card">\n    <div class="vm-ph">${photo}</div>\n    <div class="vm-bd">\n      <div class="cer-nm">${_esc(name)}</div>\n      <div class="cer-code">${_esc(p.detail)}　${_esc(code)}</div>\n      <div>${chips}</div>\n      <div class="vm-st ${done ? "in" : "out"}">${done ? t("vm_in", CHECKINS[code].time) : t("vm_out")}</div>\n      <div class="cer-btns">\n        <button class="cer-in ${done ? "done" : ""}" onclick="toggleCheckin('${_esc(code)}',${!done})">${done ? t("btn_checked") : t("btn_checkin")}</button>\n      </div>\n    </div>\n  </div>`;
+    return `<div class="vm-card" id="vm-card">\n    <div class="vm-ph">${photo}</div>\n    <div class="vm-bd">\n      <div class="cer-nm">${_esc(name)}</div>\n      <div class="cer-code">${_esc(p.detail)}　${_esc(code)}</div>\n      <div>${chips}</div>\n      <div class="vm-st ${done ? "in" : "out"}">${done ? t("vm_in", CHECKINS[code].time) : t("vm_out")}</div>\n      <div class="cer-btns">\n        <button class="cer-in ${done ? "done" : ""}" onclick="toggleCheckin('${_esc(code)}',${!done})">${done ? t("btn_checked") : t("btn_checkin")}</button>\n      </div>${edBtn(code)}\n    </div>\n  </div>`;
 }
 
 window.vmPick = function(code) {
